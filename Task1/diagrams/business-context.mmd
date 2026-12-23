@@ -1,0 +1,10 @@
+graph LR
+  B["Покупатели<br>PWA / USSD / SMS"] --> S(("Africa Delivery<br>MVP"))
+  V["Продавцы<br>веб-форма / WhatsApp"] --> S
+  S --> MP[M-Pesa]
+  S --> FL[Flutterwave]
+  S --> PS[Paystack]
+  S --> LX[Sendbox / Sendy]
+  S <--> WA[WhatsApp Business API]
+  V --> WA
+  S --> SM[USSD/SMS-шлюз]
