@@ -1,0 +1,45 @@
+flowchart LR
+    subgraph APP["Приложение (модульный монолит)"]
+        CAT["Каталог"]
+        PAY["Оплата"]
+        NOT["Уведомления"]
+        ORD["Заказы"]
+    end
+
+    subgraph INFRA["Инфраструктура"]
+        PG[("PostgreSQL")]
+        RD[("Redis")]
+        MQ[("Очередь (RabbitMQ)")]
+    end
+
+    subgraph EXT["Внешние системы"]
+        PSP["PSP (M-Pesa, Flutterwave, Paystack)"]
+        SMS["SMS/WhatsApp-шлюз"]
+        USSD["USSD-агрегатор"]
+    end
+
+    subgraph OBS["Наблюдаемость"]
+        OTEL["OpenTelemetry Collector"]
+        PROM["Prometheus (метрики)"]
+        LOKI["Loki / OpenSearch (логи)"]
+        JAEGER["Jaeger (трейсы)"]
+        GRAF["Grafana (дашборды)"]
+        ALERT["Alertmanager (алерты)"]
+    end
+
+    CAT -->|"вызовы к PSP/шлюзам/агрегаторам инструментированы"| OTEL
+    PAY -->|"вызовы к PSP/шлюзам/агрегаторам инструментированы"| OTEL
+    NOT -->|"вызовы к PSP/шлюзам/агрегаторам инструментированы"| OTEL
+    ORD --> OTEL
+    PG --> OTEL
+    RD --> OTEL
+    MQ --> OTEL
+
+    OTEL -->|"pull /metrics"| PROM
+    OTEL -->|"push"| LOKI
+    OTEL -->|"push"| JAEGER
+    PROM --> GRAF
+    LOKI --> GRAF
+    JAEGER --> GRAF
+    PROM --> ALERT
+    ALERT -->|"дежурный контрактор / CTO"| ONCALL["Дежурный"]
