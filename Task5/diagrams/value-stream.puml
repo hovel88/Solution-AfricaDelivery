@@ -1,0 +1,251 @@
+@startuml value-stream
+
+title Value Stream — Africa Delivery Marketplace (MVP)\n"Покупатель оформляет и получает заказ"
+
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+skinparam shadowing false
+skinparam ArrowColor #4A4A4A
+skinparam ArrowFontColor #4A4A4A
+skinparam ArrowFontSize 10
+skinparam ActivityBackgroundColor #C8E6C9
+skinparam ActivityBorderColor #4A7A4A
+skinparam ActivityDiamondBackgroundColor #FFF9C4
+skinparam NoteBackgroundColor #FFFFFF
+skinparam NoteBorderColor #4A4A4A
+
+' ============================================================
+' ТРИГГЕР + ДОРОЖКИ ПО УЧАСТНИКАМ
+' ============================================================
+|Покупатель|
+start
+#E0E0E0:**ТРИГГЕР**\nПокупатель нажал "Оформить заказ"\n(веб / PWA / USSD);
+note right
+  **USSD-вариант:** заказ через агрегатор
+  (FMEA-09, RPN 84) — отдельная ветка входа,
+  далее поток совпадает с шага "Оформление заказа"
+end note
+
+#C8E6C9:Просмотр каталога\n(UC-01, UC-02);
+note right
+  **Capability:** Каталог → Поиск и навигация
+  **Сервис:** Модуль "Каталог" (PostgreSQL full-text, Redis)
+  **SLO:** CAT-02 (p95 < 2 с), CAT-03 (p95 < 500 мс)
+  **FMEA:** 04 (Redis), 05 (read replica)
+end note
+
+#C8E6C9:Добавление в корзину\n(UC-04);
+note right
+  **Capability:** Заказы → Корзина
+  **Сервис:** Модуль "Заказы" (ACID)
+  **Транзакция:** ACID
+end note
+
+#C8E6C9:Оформление заказа\n(UC-05);
+note right
+  **Capability:** Заказы → Оформление заказа
+  **Сервис:** Модуль "Заказы" (Saga, Transactional Outbox)
+  **Транзакция:** Saga + ACID (FMEA-08)
+end note
+
+|Модуль "Заказы"|
+#C8E6C9:Создание заказа\n(статус PENDING);
+note right
+  **Сервис:** Модуль "Заказы"
+  **Действие:** C (Create)
+  **Транзакция:** ACID
+end note
+
+if (Товар в наличии?) then (да)
+  #C8E6C9:Резервирование остатка\n(Inventory);
+  note right
+    **Capability:** Каталог → Управление остатками
+    **Сервис:** Модуль "Заказы" (резервирование)
+    **Транзакция:** ACID
+  end note
+else (нет)
+  #FFCDD2:**Компенсация не требуется — резерв не создавался**\n(статус CANCELLED);
+  stop
+endif
+
+|Модуль "Оплата"|
+#C8E6C9:Инициирование платежа\n(фасад над PSP);
+note right
+  **Capability:** Платежи → Приём платежей через PSP
+  **Сервис:** Модуль "Оплата" (фасад) + PSP
+  **Решение:** Partner (C-09)
+  **SLO:** PAY-01 (99,9%), PAY-02 (p99 < 2 с)
+  **FMEA:** 01 (PSP недоступен, RPN 252)
+  **Потери:** W (waiting) — ожидание ответа PSP
+end note
+
+|PSP|
+#FFE0B2:Обработка платежа\n(внешняя система);
+note right
+  **Внешняя зависимость:** PSP — M-Pesa, Flutterwave, Paystack
+  **Hard constraint:** C-09 (лицензия нереальна)
+  **C-10:** комиссия ~3% vs < 2,5% (ADR-004)
+end note
+
+#FFE0B2:Вебхук о результате\n(идемпотентно);
+note right
+  **Capability:** Платежи → Идемпотентные вебхуки
+  **Сервис:** Модуль "Оплата" (Idempotency-Key, DLQ)
+  **FMEA:** 02 (дубль вебхука, RPN 180)
+  **SLO:** PAY-03 (0% дублей)
+end note
+
+|Модуль "Оплата"|
+if (Платёж успешен?) then (да)
+  #C8E6C9:Подтверждение платежа\n(статус PAID);
+  note right
+    **Транзакция:** ACID + идемпотентность
+    **Событие:** PaymentConfirmed (Outbox)
+  end note
+else (нет)
+  #FFCDD2:**Отказ: платёж не прошёл**\n(статус PAYMENT_FAILED);
+  note right
+    **Потеря:** D (defects) — отказ
+    **Действие:** Saga-компенсация (снятие резерва, отмена заказа)
+    **FMEA:** 08 (Saga, RPN 160)
+  end note
+  stop
+endif
+
+|Модуль "Заказы"|
+#C8E6C9:Подтверждение заказа\n(статус CONFIRMED);
+note right
+  **Транзакция:** Saga + ACID
+  **Событие:** OrderConfirmed (Outbox)
+end note
+
+#C8E6C9:Публикация события\nOrderConfirmed → RabbitMQ;
+note right
+  **Capability:** Заказы → Управление статусами
+  **Паттерн:** Transactional Outbox (FMEA-08)
+  **Доставка:** at-least-once
+end note
+
+|Модуль "Уведомления"|
+#C8E6C9:Проверка согласия и канала\n(Consent Management);
+note right
+  **Capability:** Безопасность → Согласия (Consent Management)
+  **Сервис:** Модуль "Пользователи"
+  **SLO:** NOT-04 (100% согласий) — для промо-рассылок
+  **Уточнение:** SMS-транзакции — на основании исполнения
+  договора (opt-in не требуется); WhatsApp — только при
+  opt-in (требование платформы); промо — только при согласии
+  (C-08, Q-05)
+end note
+
+#C8E6C9:Отправка уведомления\n(SMS и WhatsApp);
+note right
+  **Capability:** Уведомления → Уведомления о статусе
+  **Сервис:** Модуль "Уведомления" + шлюз
+  **Решение:** Build (логика) + Partner (шлюз)
+  **SLO:** NOT-01 (99,5%), NOT-02 (p95 < 5 с)
+  **FMEA:** 06 (отказ шлюза, RPN 120)
+  **Потери:** W (waiting) — ожидание шлюза
+end note
+
+|SMS-шлюз|
+#FFE0B2:Доставка уведомления\n(SMS и WhatsApp,\nвнешняя система);
+note right
+  **Внешняя зависимость:** SMS-шлюз
+  **Канальная доставка:** ≥ 95% (SLI-NOT-02)
+end note
+
+|Модуль "Продавцы"|
+#C8E6C9:Уведомление продавца\n(о новом заказе);
+note right
+  **Capability:** Продавцы → Кабинет продавца
+  **Сервис:** Модуль "Продавцы"
+end note
+
+|Логистика|
+#FFE0B2:Передача заказа\nв доставку\n(Sendbox, Sendy);
+note right
+  **Capability:** Логистика → Интеграция с партнёрами
+  **Сервис:** Модуль "Заказы" (адаптер) + Sendbox / Sendy
+  **Решение:** Partner (C-01)
+  **Потери:** T (transportation) — физическая доставка
+end note
+
+|Модуль "Заказы"|
+#C8E6C9:Обновление статуса\n("В доставке");
+note right
+  **Транзакция:** ACID
+  **Событие:** OrderShipped (Outbox)
+end note
+
+|Модуль "Уведомления"|
+#C8E6C9:Уведомление покупателя\n("Заказ в доставке");
+note right
+  **SLO:** NOT-01 (99,5%)
+end note
+
+|Покупатель|
+#C8E6C9:Получение заказа\n(пункт выдачи или курьер);
+note right
+  **Ценность доставлена:** покупатель получил товар
+  **Capability:** Логистика → Интеграция с партнёрами
+  **Доставка:** курьер партнёра (MVP); пункты выдачи — roadmap
+end note
+
+#C8E6C9:Подтверждение получения\n(статус DELIVERED);
+note right
+  **Транзакция:** ACID
+  **Событие:** OrderDelivered (Outbox)
+end note
+
+|Модуль "Оплата"|
+#C8E6C9:Выплата продавцу\n(в тот же день);
+note right
+  **Capability:** Платежи → Выплаты продавцам
+  **Сервис:** Модуль "Оплата" (фасад) + PSP
+  **Требование:** Арт. 7 (в тот же день)
+  **SLO:** PAY-04 (≥ 99% в тот же день)
+  **FMEA:** 01 (PSP)
+end note
+
+|Модуль "Аналитика"|
+#BBDEFB:Обновление аналитики для CEO\n(агрегаты: заказы, выручка);
+note right
+  **Capability:** Аналитика → Дашборд CEO
+  **Сервис:** Модуль "Аналитика" (Grafana)
+  **Data Product:** аналитика для CEO
+  **Базовая аналитика (агрегаты); real-time дашборд в roadmap (функция 28, C-05)**
+end note
+
+|Покупатель|
+#C8E6C9:Получение уведомления\n"Заказ доставлен";
+note right
+  **Ценность доставлена:** покупатель получил товар и уведомление
+end note
+
+stop
+
+legend bottom
+  |= Цвет |= Значение |
+  | <#C8E6C9> | **Шаг ценности** (Build) |
+  | <#FFE0B2> | **Партнёр / внешняя зависимость** (Partner) |
+  | <#BBDEFB> | **Managed-сервис** (Buy) |
+  | <#FFCDD2> | **Потеря / отказ** (waste, FMEA, C-xx) |
+  | <#E0E0E0> | **Триггер / внешняя сущность** |
+
+  **Типы потерь:**
+  W — waiting (ожидание), T — transportation (транспортировка),
+  O — over-processing (лишняя обработка), I — inventory (запасы),
+  M — motion (движения), P — overproduction (перепроизводство),
+  D — defects (дефекты).
+
+  **3 вопроса для поиска потерь:**
+  1. Что происходит в ожидании следующего шага? (W)
+  2. Почему это делает человек, а не система? (O)
+  3. Что именно и в каком объёме передаётся? (T)
+
+  **Глаголы-маркеры:** «ждёт», «звонит», «едет», «копирует», «вручную».
+endlegend
+
+@enduml
