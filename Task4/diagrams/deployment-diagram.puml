@@ -1,0 +1,138 @@
+@startuml deployment-diagram
+
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Deployment.puml
+
+LAYOUT_WITH_LEGEND()
+
+title Deployment Diagram — Africa Delivery Marketplace (MVP)
+
+Deployment_Node(users, "Пользователи", "Внешние") {
+    Node(customer_node, "Покупатель", "Веб/приложение, USSD (30–40% сегмента)")
+    Node(seller_node, "Продавец", "Веб-форма, WhatsApp Business API")
+}
+
+Deployment_Node(nigeria, "Нигерия — локальный провайдер (Лагос)", "Контур NDPR") {
+    Deployment_Node(ng_az, "Зоны доступности (3 AZ: 2 ДЦ Лагос + Абуджа)", "Локальный провайдер") {
+        Deployment_Node(ng_vm, "Compute (VM, Docker)", "Локальный провайдер") {
+            Container(ng_app, "Africa Delivery Platform — контур Нигерии", "Go, модульный монолит (ADR-001)", "Модули: Пользователи (PII нигерийцев), Согласия, Оплата (фасад PSP), Заказы, Каталог (полный для Нигерии), Уведомления, Аналитика (агрегация в контуре)")
+            Container(obs_ng, "Observability (Нигерия)", "OpenTelemetry, Prometheus, Grafana, Loki", "Минимальный набор: метрики, маскированные логи; PII не покидает контур (C-07)")
+        }
+        Deployment_Node(ng_data, "Данные", "Локальный провайдер") {
+            ContainerDb(ng_pg, "PostgreSQL (3 AZ провайдера)", "PostgreSQL, 3 AZ", "PII нигерийцев, согласия, заказы/платежи Нигерии. Синхронная репликация (RPO 0 для финансов)")
+            ContainerDb(ng_redis, "Redis", "Redis", "Кеш каталога, сессии (восстановление из БД)")
+            ContainerDb(ng_queue, "Очередь (Нигерия)", "RabbitMQ", "Асинхронные уведомления, ретраи, DLQ (FMEA-06). Transactional Outbox (FMEA-08) события Saga")
+            ContainerDb(ng_storage, "Object Storage (Нигерия)", "Object storage", "Фото товаров (не PII, публичное чтение); резервные копии, WAL-архив pg_ng — только внутри контура (C-07)")
+            ContainerDb(ng_vault, "Vault (Нигерия)", "Vault", "Ключи шифрования, секреты; переносимы при смене контура (ADR-003, NFR-+-09)")
+        }
+    }
+    Deployment_Node(ng_net, "Сеть и периметр", "Локальный провайдер") {
+        Node(ng_lb, "Load Balancer / WAF", "TLS 1.2+")
+        Node(ng_fw, "Firewall / VPN", "Сегментация, явные границы доверия")
+    }
+}
+
+Deployment_Node(aws_af, "AWS af-south-1 (Кейптаун)", "Основной регион для Кении/ЮАР") {
+    Deployment_Node(aws_az, "Зоны доступности (2+ AZ)", "AWS") {
+        Deployment_Node(aws_vm, "Compute (EC2, Docker)", "AWS; Kubernetes (EKS) — кандидат с выносом первого модуля (ADR-001)") {
+            Container(za_app, "Africa Delivery Platform — контур ЮАР/Кении", "Go, модульный монолит (ADR-001)", "Модули: Каталог (ЮАР/Кения; синхронизация карточек в контур Нигерии), Заказы, Оплата (фасад PSP), Уведомления, Пользователи (ЮАР/Кения), Согласия, Аналитика (агрегация в контуре)")
+            Container(obs_za, "Observability (af-south-1)", "OpenTelemetry, Prometheus, Grafana, Loki, Jaeger", "4 золотых сигнала, логи, трейсы (Task3)")
+        }
+        Deployment_Node(aws_data, "Данные", "AWS") {
+            ContainerDb(za_pg, "RDS PostgreSQL Multi-AZ", "RDS Multi-AZ", "Данные ЮАР/Кении, каталог, заказы. Синхронная репликация (RPO 0 для финансов), PITR")
+            ContainerDb(za_redis, "Managed Redis", "Managed Redis", "Кеш каталога (ADR-002), сессии")
+            ContainerDb(za_queue, "Очередь (af-south-1)", "RabbitMQ", "Асинхронные уведомления, ретраи, DLQ (FMEA-06). Transactional Outbox (FMEA-08) события Saga")
+            ContainerDb(za_s3, "S3", "S3", "Фото товаров, резервные копии, PITR/WAL-архив pg_za")
+            ContainerDb(za_vault, "Vault (af-south-1)", "Vault, бэкенд KMS", "Ключи шифрования, секреты; переносимы при смене контура (ADR-003, NFR-+-09)")
+        }
+    }
+    Deployment_Node(aws_net, "Сеть и периметр", "AWS") {
+        Node(aws_lb, "ALB / WAF / CloudFront (CDN только изображения)", "TLS 1.2+")
+        Node(aws_scp, "SCP / Organization Policy", "Запрет ресурсов вне разрешённых регионов")
+    }
+}
+
+Deployment_Node(eu, "AWS eu-central-1 (Франкфурт)", "Только анонимизированная аналитика") {
+    Deployment_Node(eu_data, "Данные", "AWS") {
+        ContainerDb(eu_analytics, "Анонимизированные агрегаты", "Managed analytics", "Агрегация выполняется в исходном контуре. PII и псевдонимизированные данные сюда не попадают (C-07)")
+    }
+}
+
+Deployment_Node(ext, "Внешние системы", "Партнёры и регуляторы") {
+    Node(psp, "PSP: M-Pesa, Flutterwave, Paystack", "HTTPS, вебхуки (идемпотентно)")
+    Node(sms_wa, "SMS/WhatsApp-шлюз", "Уведомления, OTP")
+    Node(ussd, "USSD-агрегатор", "API шлюза")
+    Node(regulator, "Регуляторы", "NDPC (Нигерия), IR (ЮАР), ODPC (Кения) — отчётность, аудит")
+}
+
+Rel(customer_node, ng_lb, "HTTPS (Нигерия)", "TLS 1.2+")
+Rel(customer_node, aws_lb, "HTTPS (Кения/ЮАР)", "TLS 1.2+")
+Rel(customer_node, ussd, "USSD", "сигнальный протокол")
+Rel(ussd, ng_lb, "Обслуживание USSD-сессий (Нигерия)", "HTTPS")
+Rel(ussd, aws_lb, "Оформление заказа (Кения/ЮАР)", "HTTPS")
+Rel(seller_node, ng_lb, "HTTPS / WhatsApp (Нигерия)", "TLS 1.2+")
+Rel(seller_node, aws_lb, "HTTPS / WhatsApp (Кения/ЮАР)", "TLS 1.2+")
+
+Rel(ng_lb, ng_app, "Маршрутизация", "HTTP")
+Rel(ng_app, ng_pg, "Чтение/запись", "SQL, TLS")
+Rel(ng_app, ng_redis, "Кеш (Cache-Aside, ADR-002)", "Redis, TLS")
+Rel(ng_app, ng_queue, "Асинхронные задачи, ретраи, DLQ, Outbox", "AMQP/HTTP, TLS")
+Rel(ng_app, ng_storage, "Загрузка и выдача фото товаров", "S3 API, TLS")
+Rel(ng_app, ng_vault, "Ключи, секреты", "TLS")
+Rel(ng_app, obs_ng, "Метрики, логи, трейсы", "OTLP, TLS")
+
+Rel(aws_lb, za_app, "Маршрутизация", "HTTP")
+Rel(za_app, za_pg, "Чтение/запись", "SQL, TLS")
+Rel(za_app, za_redis, "Кеш (Cache-Aside, ADR-002)", "Redis, TLS")
+Rel(za_app, za_queue, "Асинхронные задачи, ретраи, DLQ, Outbox", "AMQP/HTTP, TLS")
+Rel(za_app, za_s3, "Фото товаров, бэкапы", "S3 API, TLS")
+Rel(za_app, ng_app, "Синхронизация карточек товаров и фото (не PII)", "HTTPS")
+Rel(za_app, za_vault, "Ключи, секреты", "TLS")
+Rel(za_app, obs_za, "Метрики, логи, трейсы", "OTLP, TLS")
+
+Rel(ng_app, psp, "Инициирование платежа", "HTTPS")
+Rel(psp, ng_app, "Вебхук о результате платежа", "HTTPS (идемпотентно)")
+Rel(ng_app, sms_wa, "Уведомления, OTP", "HTTPS")
+Rel(za_app, psp, "Инициирование платежа", "HTTPS")
+Rel(psp, za_app, "Вебхук о результате платежа", "HTTPS (идемпотентно)")
+Rel(za_app, sms_wa, "Уведомления, OTP", "HTTPS")
+Rel(seller_node, sms_wa, "WhatsApp Business API (онбординг, сообщения)", "HTTPS")
+
+Rel(ng_app, regulator, "Отчётность, аудит", "Официальные процедуры")
+Rel(za_app, regulator, "Отчётность, аудит", "Официальные процедуры")
+
+Rel(ng_app, eu_analytics, "Анонимизированные агрегаты (агрегация в контуре)", "HTTPS")
+Rel(za_app, eu_analytics, "Анонимизированные агрегаты (агрегация в контуре)", "HTTPS")
+
+Rel(ng_pg, ng_storage, "PITR/WAL-архив (NFR-R-02)", "archive_command")
+Rel(za_pg, za_s3, "PITR/WAL-архив (NFR-R-02)", "archive_command")
+
+note bottom of nigeria
+  NDPR: PII нигерийцев физически в Нигерии (C-07).
+  3 AZ (2 ДЦ Лагос + Абуджа), локальный провайдер (Layer3 Cloud — кандидат).
+  SLA/зрелость неизвестны — риск в risk-register (Task5).
+  RPO 0 — цель, подтверждение при выборе провайдера (risk-register).
+  Обратимость: отдельный контур, изолированная схема,
+  переносимые ключи Vault, миграция CDC/ETL ≤ 2 недель (ADR-003, NFR-+-09).
+  Observability локальная: PII не покидает контур даже в логах.
+  Каталог: локальная запись нигерийских продавцов (ng_pg);
+  карточки и фото синхронизируются между контурами (не PII).
+end note
+
+note bottom of aws_af
+  POPIA (ЮАР), KICA (Кения): данные в африканском регионе.
+  RPO 0 для финансов (синхронная репликация).
+  RTO ≤ 30 мин (тёплый резерв внутри af-south-1).
+  Кросс-облачный DR (GCP africa-south1) — кандидат после Найроби.
+  SCP запрещает ресурсы вне разрешённых регионов.
+  Очередь — RabbitMQ (не SQS: C-07/C-02).
+  Ключи — Vault поверх KMS: переносимы при миграции контура (ADR-003).
+  DR = RDS Multi-AZ (синхронная репликация, RPO 0) + PITR/WAL-архив в S3
+     + бэкапы кросс-AZ + месячные учения восстановления (RTO ≤ 30 мин, NFR-R-04).
+end note
+
+note bottom of eu
+  Только полностью анонимизированные агрегаты.
+  PII и псевдонимизированные данные сюда не попадают (C-07).
+end note
+
+@enduml
