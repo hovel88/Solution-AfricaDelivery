@@ -1,0 +1,91 @@
+@startuml c4-container
+
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+LAYOUT_WITH_LEGEND()
+
+title C4 Container Diagram — Africa Delivery Marketplace (MVP)
+
+Person(customer, "Покупатель", "Веб/приложение (HTTPS), USSD (30-40% сегмента)")
+Person(seller, "Продавец", "Веб-форма (HTTPS), WhatsApp Business API")
+
+System_Boundary(nigeria, "Нигерия — локальный провайдер (Лагос)") {
+    Container(monolith_ng, "Africa Delivery Platform — контур Нигерии", "Go, модульный монолит (ADR-001)", "Модули: Пользователи (PII нигерийцев), Согласия, Оплата (фасад PSP), Заказы, Каталог (полный для Нигерии), Уведомления")
+    ContainerDb(pg_ng, "PostgreSQL (Нигерия)", "PostgreSQL, 3 AZ (2 ДЦ Лагос + Абуджа)", "PII нигерийцев, согласия, заказы/платежи Нигерии. Синхронная репликация (RPO 0 для финансов)")
+    ContainerDb(redis_ng, "Redis (Нигерия)", "Redis", "Кеш каталога, сессии (восстановление из БД)")
+    ContainerDb(vault_ng, "Vault / KMS (Нигерия)", "Vault", "Ключи шифрования, секреты (переносимые)")
+    ContainerDb(queue_ng, "Очередь (Нигерия)", "RabbitMQ", "Асинхронные уведомления, ретраи, DLQ (FMEA-06). Transactional Outbox (FMEA-08) события Saga")
+    Container(obs_ng, "Observability (Нигерия)", "OpenTelemetry, Prometheus, Grafana, Loki", "Минимальный набор: метрики, маскированные логи; PII не покидает контур (C-07)")
+    ContainerDb(storage_ng, "Object Storage (Нигерия)", "Object storage", "Фото товаров (не PII, публичное чтение); резервные копии, WAL-архив pg_ng (только внутренний контур) - всё хранится в Нигерии (C-07)")
+}
+
+System_Boundary(aws_af, "AWS af-south-1 (Кейптаун)") {
+    Container(monolith_za, "Africa Delivery Platform — контур ЮАР/Кении", "Go, модульный монолит (ADR-001)", "Модули: Каталог, Заказы, Оплата (фасад PSP), Уведомления, Пользователи (ЮАР/Кения), Согласия, Аналитика")
+    ContainerDb(pg_za, "PostgreSQL (af-south-1)", "RDS Multi-AZ", "Данные ЮАР/Кении, каталог, заказы. Синхронная репликация (RPO 0 для финансов)")
+    ContainerDb(redis_za, "Redis (af-south-1)", "Managed Redis", "Кеш каталога (ADR-002), сессии")
+    ContainerDb(s3_za, "Object Storage (af-south-1)", "S3", "Фото товаров, резервные копии, PITR/WAL-архив")
+    ContainerDb(vault_za, "Vault / KMS (af-south-1)", "Vault / KMS", "Ключи шифрования, секреты")
+    Container(obs_za, "Observability (af-south-1)", "OpenTelemetry, Prometheus, Grafana, Loki, Jaeger", "4 золотых сигнала, логи, трейсы (Task3)")
+    Container(queue_za, "Очередь (af-south-1)", "RabbitMQ", "Асинхронные уведомления, ретраи, DLQ (FMEA-06). Transactional Outbox (FMEA-08) события Saga")
+}
+
+System_Boundary(eu, "AWS eu-central-1 (Франкфурт)") {
+    Container(analytics_eu, "Анонимизированная аналитика", "Managed analytics", "Только полностью анонимизированные агрегаты (агрегация выполняется в исходном контуре). PII и псевдонимизированные данные сюда не попадают (C-07)")
+}
+
+System_Ext(regulator, "Регуляторы", "NDPC (Нигерия), IR (ЮАР), ODPC (Кения) — отчётность, аудит")
+System_Ext(psp, "PSP", "M-Pesa, Flutterwave, Paystack")
+System_Ext(sms_wa, "SMS/WhatsApp-шлюз", "Уведомления, OTP")
+System_Ext(ussd, "USSD-агрегатор", "Канал для покупателей без смартфонов")
+
+Rel(customer, monolith_ng, "Просмотр каталога, заказ, оплата (Нигерия)", "HTTPS")
+Rel(customer, monolith_za, "Просмотр каталога, заказ, оплата (Кения/ЮАР)", "HTTPS")
+Rel(customer, ussd, "Оформление заказа", "USSD")
+Rel(ussd, monolith_ng, "Обслуживание USSD-сессий", "API шлюза")
+Rel(ussd, monolith_za, "Оформление заказа (Кения/ЮАР)", "API шлюза")
+Rel(seller, monolith_ng, "Управление каталогом, заказы, выплаты (Нигерия)", "HTTPS / WhatsApp")
+Rel(seller, monolith_za, "Управление каталогом, заказы, выплаты (Кения/ЮАР)", "HTTPS / WhatsApp")
+
+Rel(pg_ng, storage_ng, "PITR/WAL-архив (NFR-R-02)", "archive_command")
+Rel(pg_za, s3_za, "PITR/WAL-архив (NFR-R-02)", "archive_command")
+
+Rel(monolith_ng, pg_ng, "Чтение/запись", "SQL")
+Rel(monolith_ng, redis_ng, "Кеш (Cache-Aside, ADR-002)", "Redis protocol")
+Rel(monolith_ng, vault_ng, "Ключи, секреты", "API")
+Rel(monolith_ng, queue_ng, "Асинхронные задачи, ретраи, DLQ", "AMQP/HTTP")
+Rel(monolith_ng, obs_ng, "Метрики, логи, трейсы", "OTLP")
+Rel(monolith_ng, storage_ng, "Загрузка и выдача фото товаров", "S3 API")
+Rel(monolith_za, pg_za, "Чтение/запись", "SQL")
+Rel(monolith_za, redis_za, "Кеш (Cache-Aside, ADR-002)", "Redis protocol")
+Rel(monolith_za, s3_za, "Фото товаров, бэкапы", "S3 API")
+Rel(monolith_za, vault_za, "Ключи, секреты", "API")
+Rel(monolith_za, queue_za, "Асинхронные задачи, ретраи, DLQ", "AMQP/HTTP")
+Rel(monolith_za, obs_za, "Метрики, логи, трейсы", "OTLP")
+
+Rel(monolith_ng, psp, "Инициирование платежа", "HTTPS")
+Rel(psp, monolith_ng, "Вебхук о результате платежа", "HTTPS (идемпотентно)")
+Rel(monolith_za, psp, "Инициирование платежа", "HTTPS")
+Rel(psp, monolith_za, "Вебхук о результате платежа", "HTTPS (идемпотентно)")
+Rel(monolith_ng, sms_wa, "Уведомления, OTP", "API")
+Rel(monolith_za, sms_wa, "Уведомления, OTP", "API")
+
+Rel(monolith_ng, analytics_eu, "Анонимизированные агрегаты (агрегация внутри контура)", "HTTPS")
+Rel(monolith_za, analytics_eu, "Анонимизированные агрегаты (агрегация внутри контура)", "HTTPS")
+
+Rel(monolith_ng, regulator, "Отчётность, аудит", "Официальные процедуры")
+Rel(monolith_za, regulator, "Отчётность, аудит", "Официальные процедуры")
+
+note left of monolith_ng
+  NDPR: PII нигерийцев физически в Нигерии (C-07).
+  Маскирование не заменяет локализацию.
+  Обратимость: отдельный контур, изолированная схема,
+  переносимые ключи Vault, миграция CDC/ETL ≤ 2 недель (ADR-003, NFR-+-09).
+end note
+
+note right of monolith_za
+  POPIA (ЮАР): Consent Management, opt-in (C-08).
+  KICA (Кения): платёжные данные в африканском регионе (NFR-+-11).
+  RPO 0 для финансовых транзакций (NFR-R-02).
+end note
+
+@enduml

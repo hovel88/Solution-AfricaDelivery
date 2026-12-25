@@ -1,0 +1,45 @@
+@startuml c4-context
+
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+
+LAYOUT_WITH_LEGEND()
+
+title C4 Context Diagram — Africa Delivery Marketplace
+
+Person(customer, "Покупатель", "Ищет товары, оформляет и оплачивает заказы. Каналы: мобильное приложение/веб (HTTPS, MVP: EN + SW; 5 языков — roadmap), USSD")
+Person(seller, "Продавец", "Регистрируется, загружает товары, отслеживает заказы. Каналы: веб-форма (HTTPS), WhatsApp Business API")
+Person(regulator, "Регулятор", "NDPC (Нигерия), Information Regulator (ЮАР), ODPC (Кения). Надзор за NDPR/POPIA/KICA")
+
+System(africa_delivery, "Africa Delivery Platform", "Маркетплейс для Западной и Южной Африки: каталог, корзина, заказы, оплата, выплаты продавцам, уведомления")
+
+System_Ext(psp, "Платёжные провайдеры (PSP)", "M-Pesa, Flutterwave, Paystack. Приём платежей, выплаты продавцам")
+System_Ext(sms_whatsapp, "SMS/WhatsApp-шлюз", "Уведомления о статусе заказа, OTP, промо-рассылки (по согласию, C-08), приём входящих сообщений от продавцов")
+System_Ext(ussd_gateway, "USSD-агрегатор", "Канал для покупателей без смартфонов (30–40% сегмента)")
+System_Ext(three_pl, "Логистические провайдеры", "Sendbox (Нигерия), Sendy (Кения). Доставка, пункты выдачи")
+
+Rel(customer, africa_delivery, "Просмотр каталога, оформление заказа", "HTTPS")
+Rel(customer, ussd_gateway, "Оформление заказа", "USSD")
+Rel(ussd_gateway, africa_delivery, "Обслуживание USSD-сессий", "API шлюза")
+
+Rel(seller, africa_delivery, "Управление каталогом, просмотр заказов и выплат", "HTTPS")
+Rel(seller, sms_whatsapp, "Онбординг, управление товарами", "WhatsApp Business API")
+
+Rel(africa_delivery, psp, "Инициирование платежа", "HTTPS")
+Rel(psp, africa_delivery, "Вебхук о результате платежа", "HTTPS (идемпотентная обработка)")
+Rel(africa_delivery, sms_whatsapp, "Отправка уведомлений и OTP", "API")
+Rel(sms_whatsapp, africa_delivery, "Входящие сообщения от продавцов/покупателей", "Webhook")
+Rel(africa_delivery, three_pl, "Создание доставки, отслеживание статусов", "REST API / вебхуки")
+Rel(africa_delivery, regulator, "Отчётность, аудит", "Официальные процедуры")
+
+note bottom of psp
+  Юрист (арт. 3): лицензию платёжного института за 2 месяца не получить.
+  Используем партнёрский PSP (M-Pesa, Flutterwave, Paystack). Обоснование в ADR-004 (Task5).
+end note
+
+note left of africa_delivery
+  Резидентность данных: Нигерия - NDPR (локализация),
+  ЮАР - POPIA (согласия), Кения - KICA (усиленный режим платёжных данных).
+  Детали в ADR-003 (Task4).
+end note
+
+@enduml

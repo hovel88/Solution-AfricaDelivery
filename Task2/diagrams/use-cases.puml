@@ -1,0 +1,134 @@
+@startuml use-cases
+
+left to right direction
+skinparam packageStyle rectangle
+skinparam actorStyle awesome
+skinparam shadowing false
+skinparam usecase {
+BackgroundColor #FDFDFD
+BorderColor #4A4A4A
+ArrowColor #4A4A4A
+}
+
+title Use Case Diagram — Africa Delivery Marketplace (MVP)
+
+actor "Покупатель\n(веб/приложение)" as Customer
+actor "Покупатель без смартфона\n(USSD, 30–40% сегмента)" as UssdCustomer
+actor "Продавец" as Seller
+actor "Маркетинг\n(внутренняя роль)" as Marketing
+actor "PSP\n(M-Pesa, Flutterwave, Paystack)" as PSP
+actor "SMS/WhatsApp-шлюз" as Gateway
+
+rectangle "Africa Delivery Platform (MVP)" {
+
+usecase "UC-01\nПросмотр каталога" as UC01
+usecase "UC-01a\nПоиск товаров" as UC01a
+usecase "UC-02\nПросмотр карточки товара" as UC02
+
+
+usecase "UC-03a\nРегистрация покупателя\n(OTP по SMS)" as UC03a
+usecase "UC-03b\nВход покупателя\n(OTP по SMS)" as UC03b
+usecase "UC-04\nУправление корзиной\n(добавить/изменить/удалить)" as UC04
+usecase "UC-05\nОформление заказа" as UC05
+usecase "UC-06\nОплата через PSP\n(идемпотентная обработка вебхуков)" as UC06
+usecase "UC-07\nОтслеживание статуса заказа" as UC07
+usecase "UC-08a\nПриём платежа от PSP" as UC08a
+usecase "UC-08b\nВыплата продавцу" as UC08b
+usecase "UC-14\nОтменить заказ" as UC14
+
+
+usecase "UC-09\nПолучить уведомление\nо статусе заказа (SMS/WhatsApp)" as UC09
+usecase "UC-10\nПромо-рассылка\n(только по согласию — C-08)" as UC10
+
+
+usecase "UC-11a\nОнбординг продавца\n(веб-форма + KYC)" as UC11a
+usecase "UC-11b\nЗагрузка товара" as UC11b
+usecase "UC-12\nУправление каталогом\nи остатками" as UC12
+usecase "UC-13\nПросмотр заказов, статусов и выплат" as UC13
+}
+
+' Покупатель (полный канал)
+Customer --> UC01
+Customer --> UC01a
+Customer --> UC02
+Customer --> UC03a
+Customer --> UC03b
+Customer --> UC04
+Customer --> UC05
+Customer --> UC06
+Customer --> UC07
+Customer --> UC09
+Customer --> UC14
+
+' Покупатель USSD (усечённый набор)
+UssdCustomer --> UC01
+UssdCustomer --> UC03a
+UssdCustomer --> UC03b
+UssdCustomer --> UC04
+UssdCustomer --> UC05
+UssdCustomer --> UC06
+UssdCustomer --> UC07
+UssdCustomer --> UC09
+
+
+Seller --> UC03a
+Seller --> UC03b
+Seller --> UC11a
+Seller --> UC11b
+Seller --> UC12
+Seller --> UC13
+Seller --> UC09
+
+
+Marketing --> UC10
+
+
+PSP --> UC08a
+Gateway --> UC03a
+Gateway --> UC09
+
+
+UC05 ..> UC04 : <<include>>
+UC05 ..> UC03b : <<include>>\n(гость не оформляет)
+UC06 ..> UC08a : <<include>>
+UC13 ..> UC07 : <<include>>\n(продавец видит статус)
+
+
+UC02 ..> UC01 : <<extend>>
+UC01a ..> UC01 : <<extend>>
+UC06 ..> UC05 : <<extend>>\n(оплата расширяет заказ)
+UC09 ..> UC07 : <<extend>>\n(уведомление о смене статуса)
+UC10 ..> UC09 : <<extend>>\n(по согласию)
+UC14 ..> UC07 : <<extend>>\n(отмена меняет статус)
+
+note bottom of UC06
+PSP: M-Pesa, Flutterwave, Paystack.
+Комиссии ~3% GMV, блок 3 TCO.
+Лицензию платёжного института за 2 месяца
+не получить (арт. 3), поэтому партнёрская модель,
+обоснование в ADR-004 (Task5).
+end note
+
+note bottom of UC10
+Согласие на маркетинг фиксируем при онбординге.
+ЮАР (POPIA): согласия обязательны,
+база 410k - проблема запуска (C-08).
+end note
+
+note bottom of UC11a
+Онбординг продавца: веб-форма + KYC.
+WhatsApp-онбординг - roadmap (функция 8 из списка PM).
+end note
+
+note as N1
+Вне скоупа MVP (architecture-canvas.md):
+• собственная логистика и склад (обоснование расчётом - Task5)
+• программа лояльности (функция 14 из списка PM)
+• колесо фортуны (функция 15)
+• видеофиксация доставки (юр. риск)
+• 5 языков (в MVP: EN + SW; остальные в roadmap)
+• дашборд реального времени к дню запуска (обещание Алмейды, Арт. 2; функция 28, C-05)
+• возвраты (30 дней) в roadmap, не MVP
+end note
+
+@enduml
